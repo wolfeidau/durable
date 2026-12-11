@@ -7,7 +7,7 @@ require (
 	github.com/ai-openshell/sdk-go v0.1.11
 	github.com/alecthomas/kong v1.17.0
 	github.com/anthropics/anthropic-sdk-go/v2 v2.19.0
-	github.com/google/jsonschema-go v0.4.3
+	github.com/google/jsonschema-go v0.4.4
 	github.com/mattn/go-sqlite3 v1.14.53
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/stretchr/testify v1.12.1
