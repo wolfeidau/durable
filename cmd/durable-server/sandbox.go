@@ -111,10 +111,10 @@ func (b *lazyBackend) Connect(ctx context.Context, name, token string) (*sandbox
 }
 
 // Decisions shares the backend's connection, so a client polling the gateway log doesn't dial it on every request.
-func (b *lazyBackend) Decisions(ctx context.Context, name string, since time.Time) ([]openshell.Decision, error) {
+func (b *lazyBackend) Decisions(ctx context.Context, name string, since time.Time) ([]openshell.Decision, int, error) {
 	l, err := b.launcher()
 	if err != nil {
-		return nil, fmt.Errorf("failed to connect to the gateway: %w", err)
+		return nil, 0, fmt.Errorf("failed to connect to the gateway: %w", err)
 	}
 	return l.Decisions(ctx, name, since)
 }
@@ -238,6 +238,11 @@ func (c *sandboxAuditCmd) printDecisions(w io.Writer, res audit.Result) error {
 		ds[i] = e.Decision
 	}
 	if len(ds) == 0 {
+		// With unparsed lines there were decisions, so don't claim there were none.
+		if cov.Unparsed > 0 {
+			printUnparsed(w, cov.Unparsed)
+			return nil
+		}
 		fmt.Fprintln(w, "No network decisions for that period in the gateway log.")
 		return nil
 	}
@@ -263,7 +268,14 @@ func (c *sandboxAuditCmd) printDecisions(w io.Writer, res audit.Result) error {
 	if !cov.GatewayStart.IsZero() {
 		fmt.Fprintf(w, "note: the gateway log starts at %s, after the requested --since; earlier decisions are missing\n", localTime(cov.GatewayStart))
 	}
+	if cov.Unparsed > 0 {
+		printUnparsed(w, cov.Unparsed)
+	}
 	return nil
+}
+
+func printUnparsed(w io.Writer, n int) {
+	fmt.Fprintf(w, "warning: %d network decision line(s) could not be parsed and are not shown\n", n)
 }
 
 func localTime(t time.Time) string { return t.Local().Format(time.DateTime) }

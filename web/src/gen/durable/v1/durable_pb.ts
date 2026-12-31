@@ -1219,14 +1219,14 @@ export type NetworkEvent = Message$1<"durable.v1.NetworkEvent"> & {
   kind: string;
 
   /**
-   * activity is "OPEN" or "REFUSE" for NET; empty for HTTP.
+   * activity is the OCSF activity for NET, such as "OPEN", "REFUSE" or "FAIL"; empty for HTTP.
    *
    * @generated from field: string activity = 5;
    */
   activity: string;
 
   /**
-   * binary is the NET process path; empty when no process is known.
+   * binary is the process path; empty when no process is known.
    *
    * @generated from field: string binary = 6;
    */

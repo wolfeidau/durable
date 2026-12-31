@@ -107,6 +107,9 @@ func (s sessionService) networkCoverage(ctx context.Context, c audit.Coverage, s
 		s.logger.WarnContext(ctx, "network events: gateway log unreadable", slog.Any("error", c.GatewayErr))
 		out.GatewayError = "the gateway log could not be read: see the server log"
 	}
+	if c.Unparsed > 0 {
+		s.logger.WarnContext(ctx, "network events: unparsed decision lines left out", slog.Int("count", c.Unparsed))
+	}
 	return out
 }
 

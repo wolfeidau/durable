@@ -2762,9 +2762,9 @@ type NetworkEvent struct {
 	Allowed bool   `protobuf:"varint,3,opt,name=allowed,proto3" json:"allowed,omitempty"`
 	// kind is "NET" or "HTTP".
 	Kind string `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
-	// activity is "OPEN" or "REFUSE" for NET; empty for HTTP.
+	// activity is the OCSF activity for NET, such as "OPEN", "REFUSE" or "FAIL"; empty for HTTP.
 	Activity string `protobuf:"bytes,5,opt,name=activity,proto3" json:"activity,omitempty"`
-	// binary is the NET process path; empty when no process is known.
+	// binary is the process path; empty when no process is known.
 	Binary string `protobuf:"bytes,6,opt,name=binary,proto3" json:"binary,omitempty"`
 	// method is the HTTP method; empty for NET.
 	Method string `protobuf:"bytes,7,opt,name=method,proto3" json:"method,omitempty"`

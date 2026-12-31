@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/wolfeidau/durable/internal/audit"
 	"github.com/wolfeidau/durable/internal/sandbox"
 )
 
@@ -29,6 +31,30 @@ func TestAuditReportsGatewayError(t *testing.T) {
 
 	require.Error(t, err, out)
 	require.Contains(t, out, "failed to connect to the gateway")
+}
+
+func TestAuditWarnsOnUnparsedLines(t *testing.T) {
+	t.Parallel()
+	const warning = "warning: 3 network decision line(s) could not be parsed and are not shown"
+	const none = "No network decisions"
+	event := audit.Event{Kind: "NET", Activity: "OPEN", Host: "a.com:443"}
+	printed := func(res audit.Result) string {
+		var buf bytes.Buffer
+		require.NoError(t, (&sandboxAuditCmd{}).printDecisions(&buf, res))
+		return buf.String()
+	}
+
+	out := printed(audit.Result{Events: []audit.Event{event}, Coverage: audit.Coverage{Unparsed: 3}})
+	require.Contains(t, out, "a.com:443")
+	require.Contains(t, out, warning)
+
+	out = printed(audit.Result{Coverage: audit.Coverage{Unparsed: 3}})
+	require.Contains(t, out, warning)
+	require.NotContains(t, out, none)
+
+	out = printed(audit.Result{})
+	require.Contains(t, out, none)
+	require.NotContains(t, out, "warning:")
 }
 
 func TestAuditRejectsBadFlags(t *testing.T) {

@@ -23,8 +23,8 @@ type Decision struct {
 	Time     time.Time
 	Allowed  bool
 	Kind     string // "NET" or "HTTP"
-	Activity string // "OPEN" or "REFUSE" for NET; empty for HTTP
-	Binary   string // NET only, without the "(pid)" suffix; empty when no process is known
+	Activity string // the OCSF activity for NET, such as "OPEN", "REFUSE" or "FAIL"; empty for HTTP
+	Binary   string // without the "(pid)" suffix; empty when no process is known
 	Method   string // HTTP only
 	Host     string // host:port for NET (no port for DNS refusals), host for HTTP
 	Path     string // HTTP only, no query
@@ -32,58 +32,54 @@ type Decision struct {
 	Reason   string
 }
 
-// parseDecision reads one sandbox log line; it reports false for anything that isn't a network decision.
-func parseDecision(line v1.LogLine) (Decision, bool) {
+// parseDecision reads one sandbox log line. unparsed marks a NET or HTTP decision line that couldn't be read, as opposed to a line that isn't one.
+func parseDecision(line v1.LogLine) (d Decision, ok, unparsed bool) {
 	if line.Target != "ocsf" {
-		return Decision{}, false
+		return Decision{}, false, false
 	}
-	head, rest, ok := strings.Cut(line.Message, " ")
-	if !ok {
-		return Decision{}, false
-	}
+	head, rest, _ := strings.Cut(line.Message, " ")
 	kind, op, ok := strings.Cut(head, ":")
-	if !ok || (kind != "NET" || op != "OPEN" && op != "REFUSE") && kind != "HTTP" {
-		return Decision{}, false
+	if !ok || kind != "NET" && kind != "HTTP" {
+		return Decision{}, false, false
 	}
 	// Skip the "[INFO]" severity.
 	_, rest, ok = strings.Cut(rest, "] ")
 	if !ok {
-		return Decision{}, false
+		return Decision{}, false, true
 	}
 	verdict, rest, _ := strings.Cut(rest, " ")
 	if verdict != "ALLOWED" && verdict != "DENIED" {
-		return Decision{}, false
+		return Decision{}, false, false
+	}
+	// Other activities log real denials, but their ALLOWED lines are notices about a request already logged, such as a credential rewrite.
+	if kind == "NET" && verdict == "ALLOWED" && op != "OPEN" && op != "REFUSE" {
+		return Decision{}, false, false
 	}
 	// No token in the body holds a space, so the first " [" starts the attributes; the body is empty when they follow the verdict directly.
 	body, attrs, _ := strings.Cut(" "+rest, " [")
 	body = strings.TrimPrefix(body, " ")
-	d := Decision{Time: line.Timestamp, Allowed: verdict == "ALLOWED", Kind: kind}
+	d = Decision{Time: line.Timestamp, Allowed: verdict == "ALLOWED", Kind: kind}
 	if kind == "NET" {
 		d.Activity = op
 		if d.Binary, d.Host, ok = parseNetBody(body); !ok {
-			return Decision{}, false
+			return Decision{}, false, true
 		}
-	} else {
-		method, raw, ok := strings.Cut(body, " ")
-		if !ok {
-			return Decision{}, false
-		}
-		u, err := url.Parse(raw)
-		if err != nil {
-			return Decision{}, false
-		}
-		d.Method, d.Host, d.Path = method, u.Hostname(), u.Path
+	} else if d.Binary, d.Method, d.Host, d.Path, ok = parseHTTPBody(op, body); !ok {
+		return Decision{}, false, true
 	}
 	if _, v, ok := strings.Cut(attrs, "policy:"); ok {
-		d.Policy = v[:strings.IndexAny(v+" ", " ]")]
+		// "-" means no single policy decided.
+		if p := v[:strings.IndexAny(v+" ", " ]")]; p != "-" {
+			d.Policy = p
+		}
 	}
 	if _, v, ok := strings.Cut(attrs, "reason:"); ok {
 		d.Reason = strings.TrimSuffix(v, "]")
 	}
-	return d, true
+	return d, true, false
 }
 
-// parseNetBody splits "actor(pid) -> dst/proto", where either side may be absent.
+// parseNetBody splits "actor(pid) -> dst/proto", where the actor may be absent.
 func parseNetBody(body string) (bin, host string, ok bool) {
 	bin, host, ok = strings.Cut(body, " -> ")
 	if !ok {
@@ -93,29 +89,53 @@ func parseNetBody(body string) (bin, host string, ok bool) {
 		}
 		bin, host = "", body
 	}
-	if i := strings.LastIndex(bin, "("); i >= 0 {
-		bin = bin[:i]
-	}
 	// Bypass detection appends "/proto" to the destination.
 	if i := strings.LastIndex(host, "/"); i >= 0 {
 		host = host[:i]
 	}
-	return bin, host, host != ""
+	return trimPID(bin), host, host != "" && !strings.Contains(host, " ")
 }
 
-// Decisions returns the network decisions the sandbox logged since the given time.
-func (l *Launcher) Decisions(ctx context.Context, name string, since time.Time) ([]Decision, error) {
+// parseHTTPBody splits "actor(pid) -> METHOD url", where the actor may be absent.
+func parseHTTPBody(op, body string) (bin, method, host, path string, ok bool) {
+	// Only an arrow between an actor and the method separates them.
+	if actor, req, found := strings.Cut(body, " -> "); found && strings.HasSuffix(actor, ")") && strings.HasPrefix(req, op+" ") {
+		bin, body = trimPID(actor), req
+	}
+	method, raw, ok := strings.Cut(body, " ")
+	if !ok {
+		return "", "", "", "", false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return "", "", "", "", false
+	}
+	return bin, method, u.Hostname(), u.Path, true
+}
+
+func trimPID(actor string) string {
+	name, _, _ := strings.CutLast(actor, "(")
+	return name
+}
+
+// Decisions returns the network decisions the sandbox logged since the given time, and how many decision lines couldn't be parsed.
+func (l *Launcher) Decisions(ctx context.Context, name string, since time.Time) ([]Decision, int, error) {
 	res, err := l.c.Sandboxes().GetLogs(ctx, l.ws, name, v1.WithLogSources("sandbox"), v1.WithLogLines(decisionLogLines), v1.WithLogSince(since))
 	if err != nil {
-		return nil, fmt.Errorf("failed to read sandbox logs: %w", err)
+		return nil, 0, fmt.Errorf("failed to read sandbox logs: %w", err)
 	}
 	var ds []Decision
+	var unparsed int
 	for _, line := range res.Lines {
-		if d, ok := parseDecision(line); ok {
+		d, ok, bad := parseDecision(line)
+		if ok {
 			ds = append(ds, d)
 		}
+		if bad {
+			unparsed++
+		}
 	}
-	return ds, nil
+	return ds, unparsed, nil
 }
 
 // Pattern is the path with versioned, numeric and hash-like segments shown as "*", so repeated requests group.
@@ -169,8 +189,8 @@ func FormatDecisions(w io.Writer, ds []Decision) error {
 			verdict = "allowed"
 		}
 		kind := k.kind
-		if k.activity == "REFUSE" {
-			kind += ":REFUSE"
+		if k.activity != "" && k.activity != "OPEN" {
+			kind += ":" + k.activity
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n", verdict, kind, dash(k.binary), dash(k.method), k.host, dash(k.path), dash(k.policy), counts[k])
 	}
