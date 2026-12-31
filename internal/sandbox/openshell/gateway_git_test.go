@@ -20,18 +20,13 @@ const (
 	publicRepo       = "octocat/hello-world"
 )
 
-func cleanupProvider(t *testing.T, l *Launcher) {
-	t.Helper()
-	cleanupProviderProfile(t, l, github.Provider, github.Provider)
-}
-
 func newGitSandbox(t *testing.T, l *Launcher, repo string, grantNames ...string) (name, token string) {
 	t.Helper()
 	h := github.New("")
 	r, err := h.ParseRepo(repo)
 	require.NoError(t, err)
-	access := []sandbox.GitAccess{h.Access(r)}
-	cleanupProvider(t, l)
+	access := []sandbox.GitAccess{isolated(t, h.Access(r))}
+	cleanupProviderProfile(t, l, access[0].Provider, access[0].ProfileID)
 	spec := newSandboxWith(t, l, sandbox.Spec{Git: access, Grants: commands.BuildGrants(grantNames, access)})
 	return spec.Name, spec.Token
 }

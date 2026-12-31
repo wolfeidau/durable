@@ -16,7 +16,7 @@ func TestGatewayProfileIsKeptWhenItMatchesAndUpdatedWhenStale(t *testing.T) {
 	l := gatewayLauncherWith(t, Config{})
 	r, err := github.New("").ParseRepo("github.com/octocat/hello-world")
 	require.NoError(t, err)
-	g := github.New("").Access(r)
+	g := isolated(t, github.New("").Access(r))
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()

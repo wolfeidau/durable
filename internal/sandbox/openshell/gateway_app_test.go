@@ -28,11 +28,6 @@ import (
 	"github.com/wolfeidau/durable/internal/sandbox"
 )
 
-func cleanupAppProvider(t *testing.T, l *Launcher, providerName string) {
-	t.Helper()
-	cleanupProviderProfile(t, l, providerName, github.AppProfile)
-}
-
 // TestGatewayGitHubAppMintsViaGatewayAndHidesKey exercises the real OpenShell v0.1.10 gateway's
 // github_app_installation refresh strategy against a loopback HTTP token endpoint with an ephemeral RSA key.
 func TestGatewayGitHubAppMintsViaGatewayAndHidesKey(t *testing.T) {
@@ -123,25 +118,25 @@ func TestGatewayGitHubAppMintsViaGatewayAndHidesKey(t *testing.T) {
 	h := github.New("")
 	repo, err := h.ParseRepo("github.com/" + publicRepo)
 	require.NoError(t, err)
-	access := h.AppAccess(repo, github.AppRepoScope{
+	access := isolated(t, h.AppAccess(repo, github.AppRepoScope{
 		InstallationID: installationID,
 		RepositoryID:   repoID,
 		Permissions:    map[string]string{"contents": "write", "metadata": "read"},
-	})
-	cleanupAppProvider(t, l, access.Provider)
+	}))
+	cleanupProviderProfile(t, l, access.Provider, access.ProfileID)
 
 	spec := newSandboxWith(t, l, sandbox.Spec{Git: []sandbox.GitAccess{access}})
 	require.GreaterOrEqual(t, mints.Load(), int32(1), "gateway must mint an installation token from the issuer")
 
 	// Profile readback must match without bumping ResourceVersion, and a fresh launcher must not reconfigure a healthy provider.
-	firstProf, err := l.c.Providers().Profiles().Get(t.Context(), l.ws, github.AppProfile)
+	firstProf, err := l.c.Providers().Profiles().Get(t.Context(), l.ws, access.ProfileID)
 	require.NoError(t, err)
 	mintsBefore := mints.Load()
 	l2 := gatewayLauncherWith(t, appCfg)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	require.NoError(t, l2.Ensure(ctx, spec))
-	secondProf, err := l2.c.Providers().Profiles().Get(t.Context(), l2.ws, github.AppProfile)
+	secondProf, err := l2.c.Providers().Profiles().Get(t.Context(), l2.ws, access.ProfileID)
 	require.NoError(t, err)
 	require.Equal(t, firstProf.ResourceVersion, secondProf.ResourceVersion, "matching app profile must not be updated")
 	require.Equal(t, mintsBefore, mints.Load(), "fresh launcher must not reconfigure an unchanged healthy app provider")
@@ -190,7 +185,7 @@ func setupLiveGitHubApp(t *testing.T, optInEnv string, checkApp bool) liveGitHub
 	require.NoError(t, err)
 	require.Positive(t, scope.InstallationID)
 	require.Positive(t, scope.RepositoryID)
-	access := h.AppAccess(parsed, scope)
+	access := isolated(t, h.AppAccess(parsed, scope))
 
 	l := gatewayLauncherWith(t, Config{
 		Apps: map[string]func(context.Context) (AppCredentials, error){
@@ -199,7 +194,7 @@ func setupLiveGitHubApp(t *testing.T, optInEnv string, checkApp bool) liveGitHub
 			},
 		},
 	})
-	cleanupAppProvider(t, l, access.Provider)
+	cleanupProviderProfile(t, l, access.Provider, access.ProfileID)
 	spec := newSandboxWith(t, l, sandbox.Spec{
 		Git:    []sandbox.GitAccess{access},
 		Grants: commands.BuildGrants([]string{"github-api"}, []sandbox.GitAccess{access}),

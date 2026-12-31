@@ -79,9 +79,22 @@ func cleanupProviderProfile(t *testing.T, l *Launcher, provider, profile string)
 	})
 }
 
+const testProviderPrefix = "durable-test-"
+
+// isolated gives access its own provider and profile, so a test never overwrites or deletes the ones a developer's sessions use.
+func isolated(t *testing.T, access sandbox.GitAccess) sandbox.GitAccess {
+	t.Helper()
+	access.Provider = testProviderPrefix + randHex(t, 6)
+	access.ProfileID = access.Provider
+	return access
+}
+
 // newSandboxWith creates a sandbox with defaults for empty Name/Image/Token and deletes it at cleanup.
 func newSandboxWith(t *testing.T, l *Launcher, spec sandbox.Spec) sandbox.Spec {
 	t.Helper()
+	for _, g := range spec.Git {
+		require.Truef(t, strings.HasPrefix(g.Provider, testProviderPrefix) && strings.HasPrefix(g.ProfileID, testProviderPrefix), "provider %s is shared: wrap the access in isolated", g.Provider)
+	}
 	if spec.Name == "" {
 		spec.Name = "dt-" + randHex(t, 6)
 	}
