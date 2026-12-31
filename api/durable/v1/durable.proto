@@ -420,9 +420,9 @@ message NetworkEvent {
   bool allowed = 3;
   // kind is "NET" or "HTTP".
   string kind = 4;
-  // activity is "OPEN" or "REFUSE" for NET; empty for HTTP.
+  // activity is the OCSF activity for NET, such as "OPEN", "REFUSE" or "FAIL"; empty for HTTP.
   string activity = 5;
-  // binary is the NET process path; empty when no process is known.
+  // binary is the process path; empty when no process is known.
   string binary = 6;
   // method is the HTTP method; empty for NET.
   string method = 7;

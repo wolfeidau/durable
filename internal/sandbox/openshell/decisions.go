@@ -23,7 +23,7 @@ type Decision struct {
 	Time     time.Time
 	Allowed  bool
 	Kind     string // "NET" or "HTTP"
-	Activity string // "OPEN" or "REFUSE" for NET; empty for HTTP
+	Activity string // the OCSF activity for NET, such as "OPEN", "REFUSE" or "FAIL"; empty for HTTP
 	Binary   string // without the "(pid)" suffix; empty when no process is known
 	Method   string // HTTP only
 	Host     string // host:port for NET (no port for DNS refusals), host for HTTP
@@ -39,7 +39,7 @@ func parseDecision(line v1.LogLine) (d Decision, ok, unparsed bool) {
 	}
 	head, rest, _ := strings.Cut(line.Message, " ")
 	kind, op, ok := strings.Cut(head, ":")
-	if !ok || (kind != "NET" || op != "OPEN" && op != "REFUSE") && kind != "HTTP" {
+	if !ok || kind != "NET" && kind != "HTTP" {
 		return Decision{}, false, false
 	}
 	// Skip the "[INFO]" severity.
@@ -49,6 +49,10 @@ func parseDecision(line v1.LogLine) (d Decision, ok, unparsed bool) {
 	}
 	verdict, rest, _ := strings.Cut(rest, " ")
 	if verdict != "ALLOWED" && verdict != "DENIED" {
+		return Decision{}, false, false
+	}
+	// Other activities log real denials, but their ALLOWED lines are notices about a request already logged, such as a credential rewrite.
+	if kind == "NET" && verdict == "ALLOWED" && op != "OPEN" && op != "REFUSE" {
 		return Decision{}, false, false
 	}
 	// No token in the body holds a space, so the first " [" starts the attributes; the body is empty when they follow the verdict directly.
@@ -103,7 +107,7 @@ func parseHTTPBody(op, body string) (bin, method, host, path string, ok bool) {
 		return "", "", "", "", false
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Hostname() == "" {
 		return "", "", "", "", false
 	}
 	return bin, method, u.Hostname(), u.Path, true
@@ -185,8 +189,8 @@ func FormatDecisions(w io.Writer, ds []Decision) error {
 			verdict = "allowed"
 		}
 		kind := k.kind
-		if k.activity == "REFUSE" {
-			kind += ":REFUSE"
+		if k.activity != "" && k.activity != "OPEN" {
+			kind += ":" + k.activity
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n", verdict, kind, dash(k.binary), dash(k.method), k.host, dash(k.path), dash(k.policy), counts[k])
 	}

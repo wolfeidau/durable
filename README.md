@@ -365,7 +365,8 @@ servers, and its grants.
   new grants are read-only.
 - **Auditing grants:** `durable-server sandbox-audit <session>` lists the network requests a
   sandbox made and which grant allowed or denied each, including `NET:REFUSE` rows for DNS and
-  bypass refusals. It reads the gateway's recent log lines, so the summary shows the span it
+  bypass refusals, and `NET:FAIL`, `NET:OTHER` and `NET:TRAFFIC` rows for rejected proxy requests,
+  WebSocket messages and credential use. A `NET:FAIL` row can repeat an `HTTP` denial of the same request. It reads the gateway's recent log lines, so the summary shows the span it
   covers. Check it after granting something new; `--denied` shows only refusals and `--since` sets
   how far back to read (default `24h`).
 - **Go image:** `HOME` is the workspace `/sandbox`, and only `/tmp` and `/sandbox` are writable, so
