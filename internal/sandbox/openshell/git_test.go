@@ -3,6 +3,7 @@ package openshell
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	v1 "github.com/ai-openshell/sdk-go/openshell/v1"
@@ -23,6 +24,8 @@ type recorder struct {
 	imports  int
 	updates  int
 	ensures  int
+	// reject makes imports and updates fail the way the gateway does: no error, only diagnostics.
+	reject []types.ProfileDiagnostic
 }
 
 func newRecorder() *recorder {
@@ -58,15 +61,23 @@ func (p recordingProfiles) Get(_ context.Context, ws, id string) (*types.Provide
 	return &pr, nil
 }
 
-func (p recordingProfiles) Update(_ context.Context, ws, id string, _ uint64, item types.ProfileImportItem) (*types.UpdateResult, error) {
+func (p recordingProfiles) Update(_ context.Context, ws, id string, expected uint64, item types.ProfileImportItem) (*types.UpdateResult, error) {
 	p.r.updates++
+	if p.r.reject != nil {
+		return &types.UpdateResult{Diagnostics: p.r.reject}, nil
+	}
+	item.Profile.ResourceVersion = expected + 1
 	p.r.profiles[ws+"/"+id] = item.Profile
 	return &types.UpdateResult{Updated: true}, nil
 }
 
 func (p recordingProfiles) Import(_ context.Context, ws string, items []types.ProfileImportItem) (*types.ImportResult, error) {
 	p.r.imports++
+	if p.r.reject != nil {
+		return &types.ImportResult{Diagnostics: p.r.reject}, nil
+	}
 	for _, it := range items {
+		it.Profile.ResourceVersion = 1
 		p.r.profiles[ws+"/"+it.Profile.ID] = it.Profile
 	}
 	return &types.ImportResult{Imported: true}, nil
@@ -332,4 +343,63 @@ func TestStaleProfileIsUpdatedAndAMatchingOneIsKept(t *testing.T) {
 	spec.Name = "dt-b"
 	require.NoError(t, newWithClient(rec, "", tokenFn(&token)).Create(t.Context(), spec))
 	require.Equal(t, 1, rec.updates, "a matching profile is left alone")
+}
+
+func TestRejectedProfileIsAnErrorAndNotCached(t *testing.T) {
+	token := "ghp_one"
+	creds := AppCredentials{ClientID: "Iv23liTEST", PrivateKey: "PEM"}
+	paths := map[string]struct {
+		access sandbox.GitAccess
+		what   string
+		hint   string
+	}{
+		"token": {repoAccess(t, "github.com/octo/hello"), "github profile", ""},
+		"app":   {appRepoAccess(t), "github app profile", " (requires OpenShell gateway >= v0.1.10)"},
+	}
+	for name, path := range paths {
+		for _, op := range []string{"import", "update"} {
+			t.Run(name+" "+op, func(t *testing.T) {
+				rec := newFakeAppRefresh()
+				rec.reject = []types.ProfileDiagnostic{{Field: "credentials", Message: "not allowed"}}
+				want := "failed to import " + path.what + path.hint
+				if op == "update" {
+					rec.profiles["default/"+path.access.ProfileID] = types.ProviderProfile{ID: path.access.ProfileID}
+					want = "failed to update " + path.what
+				}
+				l := newAppLauncher(rec, &creds)
+				l.tokens = tokenFn(&token)
+				spec := sandbox.Spec{Name: "dt-a", Image: "img", Token: "wt", Git: []sandbox.GitAccess{path.access}}
+
+				for attempt := 1; attempt <= 2; attempt++ {
+					err := l.Create(t.Context(), spec)
+					require.EqualError(t, err, want+": gateway rejected profile "+op+": credentials: not allowed")
+					require.Equal(t, attempt, rec.imports+rec.updates, "a rejected profile is not cached")
+				}
+				require.Empty(t, l.profiled)
+				require.Zero(t, rec.ensures)
+				require.Zero(t, rec.configures)
+				_, err := rec.Client.Providers().Get(t.Context(), "default", path.access.Provider)
+				require.True(t, v1.IsNotFound(err), "no provider is created: %v", err)
+			})
+		}
+	}
+}
+
+func TestSameCredentialsMatchesWhatTheSDKReadsBack(t *testing.T) {
+	static := staticProfileItem(repoAccess(t, "github.com/octo/hello")).Profile.Credentials
+	app := appProfileItem(appRepoAccess(t), "").Profile.Credentials
+	readBack := func(c []types.ProfileCredential) []types.ProfileCredential {
+		out := slices.Clone(c)
+		out[0].Secret = out[0].Refresh != nil
+		return out
+	}
+
+	require.True(t, sameCredentials(readBack(static), static))
+	require.True(t, sameCredentials(readBack(app), app))
+	require.False(t, sameCredentials(app, static), "a static profile must not keep a refresh")
+	require.False(t, sameCredentials(static, app))
+
+	changed := appProfileItem(appRepoAccess(t), "").Profile.Credentials
+	changed[0].Refresh.Material[2].Secret = false
+	require.False(t, sameCredentials(changed, app))
 }

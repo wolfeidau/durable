@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -57,7 +56,6 @@ type Config struct {
 // Launcher manages worker sandboxes on one gateway.
 type Launcher struct {
 	c           v1.ClientInterface
-	appRPC      appRefreshClient
 	ws          string
 	tokens      map[string]func(ctx context.Context) (string, error)
 	apps        map[string]func(ctx context.Context) (AppCredentials, error)
@@ -72,27 +70,11 @@ type Launcher struct {
 
 // New connects to the gateway.
 func New(cfg Config) (*Launcher, error) {
-	gw, err := gateway.LoadConfig(cfg.Gateway)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load gateway config: %w", err)
-	}
-	tlsCfg := &types.TLSConfig{
-		CertFile: filepath.Join(gw.Dir, "mtls", "tls.crt"),
-		KeyFile:  filepath.Join(gw.Dir, "mtls", "tls.key"),
-		CAFile:   filepath.Join(gw.Dir, "mtls", "ca.crt"),
-	}
-	// The SDK has no mTLS auth mode, so the client certificate goes through the TLS config (gateway.NewClient rejects mTLS gateways).
-	c, err := gateway.NewClient(gw.Name, gateway.WithAuth(v1.NoAuth()), gateway.WithTLS(tlsCfg))
+	c, err := gateway.NewClient(cfg.Gateway)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create gateway client: %w", err)
 	}
-	appRPC, err := dialAppRefreshClient(gw.Endpoint, tlsCfg)
-	if err != nil {
-		_ = c.Close()
-		return nil, err
-	}
 	l := newWithClient(c, cfg.Workspace, cfg.Tokens)
-	l.appRPC = appRPC
 	l.apps = cfg.Apps
 	l.appTokenURL = cfg.AppTokenURL
 	return l, nil
@@ -107,11 +89,7 @@ func newWithClient(c v1.ClientInterface, workspace string, tokens map[string]fun
 
 // Close releases the gateway connection.
 func (l *Launcher) Close() error {
-	err := l.c.Close()
-	if l.appRPC != nil {
-		err = errors.Join(err, l.appRPC.Close())
-	}
-	return err
+	return l.c.Close()
 }
 
 // Create creates the sandbox and waits until it is ready. A sandbox that never gets ready is deleted, so a failed

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"slices"
+	"strings"
 
 	v1 "github.com/ai-openshell/sdk-go/openshell/v1"
 	"github.com/ai-openshell/sdk-go/openshell/v1/types"
@@ -41,7 +42,7 @@ func (l *Launcher) syncStaticProvider(ctx context.Context, g sandbox.GitAccess) 
 	if tokenFn == nil {
 		return fmt.Errorf("no %s token is configured for this server", g.Kind)
 	}
-	if err := l.ensureProfile(ctx, g); err != nil {
+	if err := l.ensureProfile(ctx, g.Kind, "", staticProfileItem(g)); err != nil {
 		return err
 	}
 	token, err := tokenFn(ctx)
@@ -75,13 +76,9 @@ func (l *Launcher) forget(access []sandbox.GitAccess) {
 	}
 }
 
-// ensureProfile imports the credential-only profile for g once. The request rules live in each sandbox's policy, so
-// the profile has no endpoints.
-func (l *Launcher) ensureProfile(ctx context.Context, g sandbox.GitAccess) error {
-	if l.profiled[g.ProfileID] {
-		return nil
-	}
-	item := types.ProfileImportItem{
+// The request rules live in each sandbox's policy, so the profile has no endpoints.
+func staticProfileItem(g sandbox.GitAccess) types.ProfileImportItem {
+	return types.ProfileImportItem{
 		Source: "durable",
 		Profile: types.ProviderProfile{
 			ID:          g.ProfileID,
@@ -93,29 +90,81 @@ func (l *Launcher) ensureProfile(ctx context.Context, g sandbox.GitAccess) error
 			}},
 		},
 	}
-	existing, err := l.c.Providers().Profiles().Get(ctx, l.ws, g.ProfileID)
+}
+
+// ensureProfile imports or updates the profile once; what names it in errors.
+func (l *Launcher) ensureProfile(ctx context.Context, what, importHint string, item types.ProfileImportItem) error {
+	id := item.Profile.ID
+	if l.profiled[id] {
+		return nil
+	}
+	profiles := l.c.Providers().Profiles()
+	existing, err := profiles.Get(ctx, l.ws, id)
 	switch {
 	case err == nil && sameCredentials(existing.Credentials, item.Profile.Credentials):
 	case err == nil:
 		// An older or hand-made profile would silently keep its own credential definition.
-		if _, err := l.c.Providers().Profiles().Update(ctx, l.ws, g.ProfileID, existing.ResourceVersion, item); err != nil {
-			return fmt.Errorf("failed to update %s profile: %w", g.Kind, err)
+		res, err := profiles.Update(ctx, l.ws, id, existing.ResourceVersion, item)
+		if err == nil && !res.Updated {
+			err = profileDiagnosticsError("update", res.Diagnostics)
+		}
+		if err != nil {
+			return fmt.Errorf("failed to update %s profile: %w", what, err)
 		}
 	case v1.IsNotFound(err):
-		if _, err := l.c.Providers().Profiles().Import(ctx, l.ws, []types.ProfileImportItem{item}); err != nil {
-			return fmt.Errorf("failed to import %s profile: %w", g.Kind, err)
+		res, err := profiles.Import(ctx, l.ws, []types.ProfileImportItem{item})
+		if err == nil && !res.Imported {
+			err = profileDiagnosticsError("import", res.Diagnostics)
+		}
+		if err != nil {
+			return fmt.Errorf("failed to import %s profile%s: %w", what, importHint, err)
 		}
 	default:
-		return fmt.Errorf("failed to get %s profile: %w", g.Kind, err)
+		return fmt.Errorf("failed to get %s profile: %w", what, err)
 	}
-	l.profiled[g.ProfileID] = true
+	l.profiled[id] = true
 	return nil
 }
 
-// sameCredentials compares the fields durable sets, except Secret, which the gateway (v0.1.7) reads back as false.
+// A rejected import or update returns no error, only diagnostics.
+func profileDiagnosticsError(op string, diags []types.ProfileDiagnostic) error {
+	var msgs []string
+	for _, d := range diags {
+		msgs = append(msgs, fmt.Sprintf("%s: %s", d.Field, d.Message))
+	}
+	if len(msgs) == 0 {
+		return fmt.Errorf("gateway rejected profile %s", op)
+	}
+	return fmt.Errorf("gateway rejected profile %s: %s", op, strings.Join(msgs, "; "))
+}
+
+// sameCredentials compares the fields durable sets, except Secret, which the SDK reads back as Refresh != nil.
 func sameCredentials(got, want []types.ProfileCredential) bool {
 	return slices.EqualFunc(got, want, func(a, b types.ProfileCredential) bool {
 		return a.Name == b.Name && slices.Equal(a.EnvVars, b.EnvVars) && a.Required == b.Required &&
-			a.AuthStyle == b.AuthStyle && a.HeaderName == b.HeaderName
+			a.AuthStyle == b.AuthStyle && a.HeaderName == b.HeaderName && sameRefresh(a.Refresh, b.Refresh)
 	})
+}
+
+func sameRefresh(a, b *types.ProfileCredentialRefresh) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Strategy == b.Strategy && a.TokenURL == b.TokenURL &&
+		sameDuration(a.RefreshBefore, b.RefreshBefore) && sameDuration(a.MaxLifetime, b.MaxLifetime) &&
+		slices.EqualFunc(a.Material, b.Material, func(x, y types.ProfileCredentialRefreshMaterial) bool {
+			return x.Name == y.Name && x.Required == y.Required && x.Secret == y.Secret
+		})
+}
+
+// An absent duration reads as zero.
+func sameDuration(a, b *types.ProfileDuration) bool {
+	var zero types.ProfileDuration
+	if a == nil {
+		a = &zero
+	}
+	if b == nil {
+		b = &zero
+	}
+	return *a == *b
 }

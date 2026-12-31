@@ -28,9 +28,9 @@ func TestGatewayProfileIsKeptWhenItMatchesAndUpdatedWhenStale(t *testing.T) {
 		return p
 	}
 
-	require.NoError(t, l.ensureProfile(t.Context(), g))
+	require.NoError(t, l.ensureProfile(t.Context(), g.Kind, "", staticProfileItem(g)))
 	first := profile()
-	require.NoError(t, gatewayLauncherWith(t, Config{}).ensureProfile(t.Context(), g))
+	require.NoError(t, gatewayLauncherWith(t, Config{}).ensureProfile(t.Context(), g.Kind, "", staticProfileItem(g)))
 	require.Equal(t, first.ResourceVersion, profile().ResourceVersion, "a matching profile is not updated")
 
 	stale := types.ProfileImportItem{Source: "durable", Profile: types.ProviderProfile{
@@ -39,6 +39,6 @@ func TestGatewayProfileIsKeptWhenItMatchesAndUpdatedWhenStale(t *testing.T) {
 	}}
 	_, err = l.c.Providers().Profiles().Update(t.Context(), l.ws, g.ProfileID, first.ResourceVersion, stale)
 	require.NoError(t, err)
-	require.NoError(t, gatewayLauncherWith(t, Config{}).ensureProfile(t.Context(), g))
+	require.NoError(t, gatewayLauncherWith(t, Config{}).ensureProfile(t.Context(), g.Kind, "", staticProfileItem(g)))
 	require.Equal(t, "bearer", profile().Credentials[0].AuthStyle, "a stale profile is replaced")
 }
