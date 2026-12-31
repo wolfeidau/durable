@@ -67,7 +67,7 @@ func requireDecisions(t *testing.T, l *Launcher, name string, since time.Time, w
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		var err error
-		ds, err = l.Decisions(t.Context(), name, since)
+		ds, _, err = l.Decisions(t.Context(), name, since)
 		require.NoError(t, err)
 		m := missing()
 		if len(m) == 0 {
@@ -85,8 +85,9 @@ func requireDecisions(t *testing.T, l *Launcher, name string, since time.Time, w
 // requireNoDecision fails when a decision logged since the given time matches.
 func requireNoDecision(t *testing.T, l *Launcher, name string, since time.Time, w want) {
 	t.Helper()
-	ds, err := l.Decisions(t.Context(), name, since)
+	ds, unparsed, err := l.Decisions(t.Context(), name, since)
 	require.NoError(t, err)
+	require.Zero(t, unparsed, "an unparsed line could hide the decision")
 	if i := slices.IndexFunc(ds, w.matches); i >= 0 {
 		var buf strings.Builder
 		require.NoError(t, FormatDecisions(&buf, ds))

@@ -281,7 +281,8 @@ receiver and `~/.durable/telemetry.db` were removed, and longer retention will c
 service. A `telemetry` key in `config.json` now fails startup, so remove it, along with the
 `[openshell.gateway.otlp.ocsf]` block in `gateway.toml`. `~/.durable/otlp-headers` and
 `~/.durable/telemetry.db` can be deleted. The `ListNetworkEvents` API call keeps its shape: its
-`coverage` marks the source bounded and not resumable, and it issues no cursor.
+`coverage` marks the source bounded and not resumable, and it issues no cursor. A decision line that
+can't be parsed is left out, and `durable-server sandbox-audit` and the server log warn with the count.
 
 #### Git host credentials
 

@@ -16,8 +16,8 @@ import (
 	"github.com/wolfeidau/durable/internal/sandbox/openshell"
 )
 
-// Gateway reads the sandbox's decisions from the gateway log, which keeps only recent lines.
-type Gateway func(ctx context.Context, name string, since time.Time) ([]openshell.Decision, error)
+// Gateway reads the sandbox's decisions from the gateway log, which keeps only recent lines, and counts the ones it could not parse.
+type Gateway func(ctx context.Context, name string, since time.Time) (ds []openshell.Decision, unparsed int, err error)
 
 // Coverage says what the decisions do not show.
 type Coverage struct {
@@ -25,6 +25,8 @@ type Coverage struct {
 	GatewayErr error
 	// GatewayStart is the first gateway decision when it is later than the window start, so earlier ones are missing.
 	GatewayStart time.Time
+	// Unparsed counts decision lines in the window that could not be parsed, so their decisions are missing.
+	Unparsed int
 }
 
 // Query selects the decisions to read.
@@ -66,11 +68,11 @@ func Read(ctx context.Context, q Query) (Result, error) {
 	if q.Gateway == nil {
 		return Result{Coverage: Coverage{GatewayErr: errNoGateway}}, nil
 	}
-	ds, err := q.Gateway(ctx, q.Sandbox, q.Since)
+	ds, unparsed, err := q.Gateway(ctx, q.Sandbox, q.Since)
 	if err != nil {
 		return Result{Coverage: Coverage{GatewayErr: err}}, nil //nolint:nilerr // gateway failure is reported in Coverage.GatewayErr, not returned
 	}
-	var res Result
+	res := Result{Coverage: Coverage{Unparsed: unparsed}}
 	events := gatewayEvents(ds)
 	if len(events) > 0 && events[0].Time.After(q.Since) {
 		res.Coverage.GatewayStart = events[0].Time

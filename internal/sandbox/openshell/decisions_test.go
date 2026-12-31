@@ -17,6 +17,8 @@ func TestParseDecision(t *testing.T) {
 		line v1.LogLine
 		want Decision
 		ok   bool
+		// unparsed marks a decision line that must be counted as lost.
+		unparsed bool
 	}{
 		{
 			name: "allowed net", line: ocsf("NET:OPEN [INFO] ALLOWED /usr/lib/git-core/git-remote-http(0) -> github.com:443 [policy:durable-git engine:opa]"),
@@ -51,8 +53,35 @@ func TestParseDecision(t *testing.T) {
 			name: "DNS refusal without actor", line: ocsf("NET:REFUSE [MED] DENIED mise-versions.jdx.dev [reason:policy_dns_ineligible]"),
 			want: Decision{Kind: "NET", Activity: "REFUSE", Host: "mise-versions.jdx.dev", Reason: "policy_dns_ineligible"}, ok: true,
 		},
-		{name: "actor only", line: ocsf("NET:REFUSE [MED] DENIED node(1234) [reason:x]")},
-		{name: "refuse without destination", line: ocsf("NET:REFUSE [MED] DENIED [reason:x]")},
+		{
+			name: "allowed forward proxy with actor", line: ocsf("HTTP:GET [INFO] ALLOWED curl(88) -> GET http://example.com/path [policy:web engine:opa]"),
+			want: Decision{Allowed: true, Kind: "HTTP", Binary: "curl", Method: "GET", Host: "example.com", Path: "/path", Policy: "web"}, ok: true,
+		},
+		{
+			name: "denied forward proxy with actor", line: ocsf("HTTP:POST [MED] DENIED /usr/bin/curl(88) -> POST http://example.com/path [policy:- engine:opa] [reason:nope]"),
+			want: Decision{Kind: "HTTP", Binary: "/usr/bin/curl", Method: "POST", Host: "example.com", Path: "/path", Reason: "nope"}, ok: true,
+		},
+		{
+			name: "arrow after the url is not an actor separator", line: ocsf("HTTP:GET [INFO] ALLOWED GET http://example.com/a(1) -> b"),
+			want: Decision{Allowed: true, Kind: "HTTP", Method: "GET", Host: "example.com", Path: "/a(1) -> b"}, ok: true,
+		},
+		{
+			name: "net without a single policy", line: ocsf("NET:OPEN [INFO] ALLOWED /bin/curl(1) -> a.com:443 [policy:- engine:opa]"),
+			want: Decision{Allowed: true, Kind: "NET", Activity: "OPEN", Binary: "/bin/curl", Host: "a.com:443"}, ok: true,
+		},
+		{name: "net head only", line: ocsf("NET:OPEN"), unparsed: true},
+		{name: "net without severity", line: ocsf("NET:OPEN ALLOWED /bin/x(0) -> a.com:443"), unparsed: true},
+		{name: "net arrow without destination", line: ocsf("NET:OPEN [INFO] ALLOWED /bin/x(0) -> /tcp"), unparsed: true},
+		{name: "net unknown body", line: ocsf("NET:REFUSE [MED] DENIED something went wrong"), unparsed: true},
+		{name: "http without url", line: ocsf("HTTP:GET [MED] DENIED GET [policy:p]"), unparsed: true},
+		{name: "http without body", line: ocsf("HTTP:GET [MED] DENIED [policy:p]"), unparsed: true},
+		{name: "http bad url", line: ocsf("HTTP:GET [INFO] ALLOWED curl(88) -> GET http://%zz/"), unparsed: true},
+		{name: "http url without host", line: ocsf("HTTP:GET [INFO] ALLOWED GET nonsense"), unparsed: true},
+		{name: "http actor without method", line: ocsf("HTTP:GET [INFO] ALLOWED curl(88) -> http://example.com/"), unparsed: true},
+		{name: "other net op", line: ocsf("NET:LISTEN [INFO] ALLOWED 0.0.0.0:80")},
+		{name: "other class", line: ocsf("PROC:LAUNCH [INFO] curl(88)")},
+		{name: "actor only", line: ocsf("NET:REFUSE [MED] DENIED node(1234) [reason:x]"), unparsed: true},
+		{name: "refuse without destination", line: ocsf("NET:REFUSE [MED] DENIED [reason:x]"), unparsed: true},
 		{name: "config line", line: ocsf("CONFIG:LOADED [INFO] Acknowledged initial policy revision as loaded [version:2] [hash:abc]")},
 		{name: "not ocsf", line: v1.LogLine{Target: "other", Message: "NET:OPEN [INFO] ALLOWED /bin/x(0) -> a.com:443"}},
 		{name: "empty message", line: ocsf("")},
@@ -60,8 +89,9 @@ func TestParseDecision(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := parseDecision(tc.line)
+			got, ok, unparsed := parseDecision(tc.line)
 			require.Equal(t, tc.ok, ok)
+			require.Equal(t, tc.unparsed, unparsed)
 			require.Equal(t, tc.want, got)
 		})
 	}
@@ -81,6 +111,14 @@ func TestFormatDecisionsGroupsAndSorts(t *testing.T) {
 	require.Equal(t, []string{"denied", "NET:REFUSE", "-", "-", "a.com", "-", "-", "1"}, strings.Fields(lines[1]))
 	require.Equal(t, []string{"denied", "NET", "/bin/curl", "-", "a.com:443", "-", "-", "1"}, strings.Fields(lines[2]))
 	require.Equal(t, []string{"allowed", "HTTP", "-", "GET", "b.com", "/*/x", "p", "2"}, strings.Fields(lines[3]))
+}
+
+func TestFormatDecisionsShowsHTTPBinary(t *testing.T) {
+	var buf bytes.Buffer
+	require.NoError(t, FormatDecisions(&buf, []Decision{{Allowed: true, Kind: "HTTP", Binary: "curl", Method: "GET", Host: "b.com", Path: "/x", Policy: "p"}}))
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	require.Len(t, lines, 2)
+	require.Equal(t, []string{"allowed", "HTTP", "curl", "GET", "b.com", "/x", "p", "1"}, strings.Fields(lines[1]))
 }
 
 func TestDecisionPatternGroupsVersionsAndHashes(t *testing.T) {

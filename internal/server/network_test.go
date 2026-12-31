@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	v1 "github.com/wolfeidau/durable/api/durable/v1"
+	"github.com/wolfeidau/durable/internal/audit"
 	"github.com/wolfeidau/durable/internal/sandbox"
 	"github.com/wolfeidau/durable/internal/sandbox/openshell"
 )
@@ -35,7 +37,7 @@ func writePin(t *testing.T, home string) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, sandbox.PinFile), data, 0o600))
 }
 
-func netService(home string, gw func(context.Context, string, time.Time) ([]openshell.Decision, error)) sessionService {
+func netService(home string, gw audit.Gateway) sessionService {
 	svc := sessionService{home: home, logger: slog.New(slog.DiscardHandler)}
 	if gw != nil {
 		svc.gateway = gw
@@ -83,9 +85,9 @@ func TestListNetworkEventsFromGatewayLog(t *testing.T) {
 	home := t.TempDir()
 	writePin(t, home)
 	at := time.Now().Add(-time.Hour).Truncate(time.Second)
-	svc := netService(home, func(_ context.Context, name string, _ time.Time) ([]openshell.Decision, error) {
+	svc := netService(home, func(_ context.Context, name string, _ time.Time) ([]openshell.Decision, int, error) {
 		require.Equal(t, netSandbox, name)
-		return []openshell.Decision{{Time: at, Allowed: false, Kind: "NET", Activity: "REFUSE", Host: "x.com:443"}}, nil
+		return []openshell.Decision{{Time: at, Allowed: false, Kind: "NET", Activity: "REFUSE", Host: "x.com:443"}}, 0, nil
 	})
 
 	res, err := list(t, svc, &v1.ListNetworkEventsRequest{SessionId: netSession})
@@ -102,11 +104,25 @@ func TestListNetworkEventsFromGatewayLog(t *testing.T) {
 	require.NotNil(t, c.GatewayLogStart, "the log starts after the 24h window start")
 }
 
+func TestListNetworkEventsWarnsOnUnparsedLines(t *testing.T) {
+	home := t.TempDir()
+	writePin(t, home)
+	var log bytes.Buffer
+	svc := netService(home, func(context.Context, string, time.Time) ([]openshell.Decision, int, error) { return nil, 3, nil })
+	svc.logger = slog.New(slog.NewTextHandler(&log, nil))
+
+	_, err := list(t, svc, &v1.ListNetworkEventsRequest{SessionId: netSession})
+
+	require.NoError(t, err)
+	require.Contains(t, log.String(), "level=WARN")
+	require.Contains(t, log.String(), "count=3")
+}
+
 func TestListNetworkEventsGatewayErrorHidesDetail(t *testing.T) {
 	home := t.TempDir()
 	writePin(t, home)
-	svc := netService(home, func(context.Context, string, time.Time) ([]openshell.Decision, error) {
-		return nil, errors.New("dial gateway: secret detail")
+	svc := netService(home, func(context.Context, string, time.Time) ([]openshell.Decision, int, error) {
+		return nil, 0, errors.New("dial gateway: secret detail")
 	})
 
 	res, err := list(t, svc, &v1.ListNetworkEventsRequest{SessionId: netSession})
@@ -164,7 +180,7 @@ func TestListNetworkEventsLimitTruncates(t *testing.T) {
 	for i := range 5 {
 		ds = append(ds, openshell.Decision{Time: start.Add(time.Duration(i) * time.Second), Allowed: true, Kind: "HTTP", Host: fmt.Sprintf("h%d.com", i)})
 	}
-	svc := netService(home, func(context.Context, string, time.Time) ([]openshell.Decision, error) { return ds, nil })
+	svc := netService(home, func(context.Context, string, time.Time) ([]openshell.Decision, int, error) { return ds, 0, nil })
 
 	res, err := list(t, svc, &v1.ListNetworkEventsRequest{SessionId: netSession, Limit: 2})
 
@@ -180,9 +196,9 @@ func TestListNetworkEventsSinceTimeSetsWindow(t *testing.T) {
 	writePin(t, home)
 	since := time.Now().Add(-time.Hour).Truncate(time.Second)
 	var got time.Time
-	svc := netService(home, func(_ context.Context, _ string, s time.Time) ([]openshell.Decision, error) {
+	svc := netService(home, func(_ context.Context, _ string, s time.Time) ([]openshell.Decision, int, error) {
 		got = s
-		return nil, nil
+		return nil, 0, nil
 	})
 
 	res, err := list(t, svc, &v1.ListNetworkEventsRequest{
