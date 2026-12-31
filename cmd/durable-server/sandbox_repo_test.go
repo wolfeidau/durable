@@ -5,16 +5,17 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	v1 "github.com/ai-openshell/sdk-go/openshell/v1"
+	"github.com/ai-openshell/sdk-go/openshell/v1/gateway"
 	"github.com/stretchr/testify/require"
 
 	"github.com/wolfeidau/durable/internal/creds"
+	"github.com/wolfeidau/durable/internal/githost/github"
 )
 
 func TestPlainServerRefusesRepoSessions(t *testing.T) {
@@ -95,9 +96,10 @@ func TestGatewayRepoSessionPushes(t *testing.T) {
 	token, err := creds.Resolve(t.Context(), creds.Source{Flag: "test", Value: "gh"})
 	require.NoError(t, err)
 	_, home, l := gatewayHome(t)
-	requireNoGitProvider(t)
+	gw := gitProviderClient(t)
+	requireNoGitProvider(t, gw)
 	// Registered before sessionPin, so it runs after the sandbox is deleted; the provider holds the real token.
-	t.Cleanup(func() { deleteGitProvider(t) })
+	t.Cleanup(func() { deleteGitProvider(t, gw) })
 	suffix := make([]byte, 4)
 	_, err = rand.Read(suffix)
 	require.NoError(t, err)
@@ -127,25 +129,46 @@ func TestGatewayRepoSessionPushes(t *testing.T) {
 	require.NotContains(t, out, token)
 }
 
+// The server puts its provider in this workspace.
+const gitProviderWorkspace = "default"
+
+// gitProviderClient reaches the gateway the server writes to. The openshell CLI may not: it honours OPENSHELL_GATEWAY and OPENSHELL_WORKSPACE, which the server ignores.
+func gitProviderClient(t *testing.T) v1.ProviderInterface {
+	t.Helper()
+	c, err := gateway.NewClient("")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	return c.Providers()
+}
+
 // requireNoGitProvider stops the test before it replaces and then deletes a provider the developer's own sessions use.
-func requireNoGitProvider(t *testing.T) {
+func requireNoGitProvider(t *testing.T, gw v1.ProviderInterface) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "openshell", "provider", "list").Output()
-	require.NoError(t, err)
-	require.NotContains(t, strings.Fields(string(out)), "durable-github", "this gateway already has a durable-github provider; run this test against another gateway")
+	_, err := gw.Get(ctx, gitProviderWorkspace, github.Provider)
+	require.Error(t, err, "the active gateway already has a %s provider, which this test would replace and delete; make another gateway active first (OPENSHELL_GATEWAY has no effect on the server)", github.Provider)
+	require.True(t, v1.IsNotFound(err), "failed to look up the %s provider: %v", github.Provider, err)
 }
 
 // deleteGitProvider removes the provider, then its profile. The gateway refuses both while a sandbox still uses them, and
 // sandbox deletion is asynchronous, so it retries.
-func deleteGitProvider(t *testing.T) {
+func deleteGitProvider(t *testing.T, gw v1.ProviderInterface) {
 	t.Helper()
-	for _, args := range [][]string{{"provider", "delete", "durable-github"}, {"profile", "delete", "durable-github"}} {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	gone := func(what string, del func() error) {
 		require.Eventually(t, func() bool {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			return exec.CommandContext(ctx, "openshell", args...).Run() == nil
-		}, 2*time.Minute, 2*time.Second, "openshell %v", args)
+			err := del()
+			return err == nil || v1.IsNotFound(err)
+		}, 2*time.Minute, 2*time.Second, "%s %s was not deleted", what, github.Provider)
 	}
+	gone("provider", func() error {
+		_, err := gw.Delete(ctx, gitProviderWorkspace, github.Provider)
+		return err
+	})
+	gone("profile", func() error {
+		_, err := gw.Profiles().Delete(ctx, gitProviderWorkspace, github.Provider)
+		return err
+	})
 }
