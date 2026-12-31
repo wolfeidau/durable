@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,6 +95,7 @@ func TestGatewayRepoSessionPushes(t *testing.T) {
 	token, err := creds.Resolve(t.Context(), creds.Source{Flag: "test", Value: "gh"})
 	require.NoError(t, err)
 	_, home, l := gatewayHome(t)
+	requireNoGitProvider(t)
 	// Registered before sessionPin, so it runs after the sandbox is deleted; the provider holds the real token.
 	t.Cleanup(func() { deleteGitProvider(t) })
 	suffix := make([]byte, 4)
@@ -123,6 +125,16 @@ func TestGatewayRepoSessionPushes(t *testing.T) {
 	require.True(t, ok)
 	require.Contains(t, out, "rc=0")
 	require.NotContains(t, out, token)
+}
+
+// requireNoGitProvider stops the test before it replaces and then deletes a provider the developer's own sessions use.
+func requireNoGitProvider(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "openshell", "provider", "list").Output()
+	require.NoError(t, err)
+	require.NotContains(t, strings.Fields(string(out)), "durable-github", "this gateway already has a durable-github provider; run this test against another gateway")
 }
 
 // deleteGitProvider removes the provider, then its profile. The gateway refuses both while a sandbox still uses them, and
