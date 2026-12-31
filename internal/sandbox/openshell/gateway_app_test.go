@@ -134,16 +134,16 @@ func TestGatewayGitHubAppMintsViaGatewayAndHidesKey(t *testing.T) {
 	require.GreaterOrEqual(t, mints.Load(), int32(1), "gateway must mint an installation token from the issuer")
 
 	// Profile readback must match without bumping ResourceVersion, and a fresh launcher must not reconfigure a healthy provider.
-	firstProf, err := l.appRPC.GetProfile(t.Context(), l.ws, github.AppProfile)
+	firstProf, err := l.c.Providers().Profiles().Get(t.Context(), l.ws, github.AppProfile)
 	require.NoError(t, err)
 	mintsBefore := mints.Load()
 	l2 := gatewayLauncherWith(t, appCfg)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	require.NoError(t, l2.Ensure(ctx, spec))
-	secondProf, err := l2.appRPC.GetProfile(t.Context(), l2.ws, github.AppProfile)
+	secondProf, err := l2.c.Providers().Profiles().Get(t.Context(), l2.ws, github.AppProfile)
 	require.NoError(t, err)
-	require.Equal(t, firstProf.GetResourceVersion(), secondProf.GetResourceVersion(), "matching app profile must not be updated")
+	require.Equal(t, firstProf.ResourceVersion, secondProf.ResourceVersion, "matching app profile must not be updated")
 	require.Equal(t, mintsBefore, mints.Load(), "fresh launcher must not reconfigure an unchanged healthy app provider")
 
 	// Sandbox sees only the resolver placeholder, never the raw token or private key.

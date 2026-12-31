@@ -6,8 +6,8 @@ cloud.google.com/go/compute/metadata v0.10.0 h1:pyKMUQSwchgkIBBJGdILqQbs/BNJXqwS
 cloud.google.com/go/compute/metadata v0.10.0/go.mod h1:rGFHRrIif570kSibjFTMbt6/4/tzgJWFGI/HVol4GIk=
 connectrpc.com/connect v1.21.1 h1:h2kacdlzXpZU2OQFSv98xkjYXNUSr/ptxmGVbS/+CRM=
 connectrpc.com/connect v1.21.1/go.mod h1:fhMcVJ5w6r/yTYhnkEbW6+sIF7OZ5Ay7KYgmfebh2ek=
-github.com/ai-openshell/sdk-go v0.1.13 h1:zfEt5LGBdc9Di/Sj0YF6ImYAVyk0/aIP2582r9LZhlA=
-github.com/ai-openshell/sdk-go v0.1.13/go.mod h1:xHk4ZvWYRygHqJ2lpZW1U8DMBbCsZ3zD/QEcIIq+EXw=
+github.com/ai-openshell/sdk-go v0.1.15 h1:r2C/RLMG2hGOxMV5OdRBAV6QauICdzV43CgFALSSFjY=
+github.com/ai-openshell/sdk-go v0.1.15/go.mod h1:YbBwVmS5S0nzQABgCrS77PKoKF+LFmYJXwDypb3Jdvc=
 github.com/alecthomas/assert/v2 v2.11.0 h1:2Q9r3ki8+JYXvGsDyBXwH3LcJ+WK5D0gc5E8vS6K3D0=
 github.com/alecthomas/assert/v2 v2.11.0/go.mod h1:Bze95FyfUr7x34QZrjL+XP+0qgp/zg8yS+TtBj1WA3k=
 github.com/alecthomas/kong v1.17.0 h1:f52BVWChYMDkMkCoqkEWRuFOk/K4B5LO7xIijeLJRdk=
